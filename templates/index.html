@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Library App</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; line-height: 1.6; }
+        .tab-content { display: none; margin-top: 20px; }
+        .active { display: block; }
+        button { padding: 8px 12px; margin-right: 5px; cursor: pointer; }
+        .book-item, .col-item { padding: 15px; border: 1px solid #ccc; margin-bottom: 10px; background: #f9f9f9;}
+        .delete-btn { background: #ff4d4d; color: white; border: none; }
+        input, select { padding: 5px; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+    <h1>Personal Library & Reading Tracker</h1>
+    <div>
+        <button onclick="showTab('library')">Library</button>
+        <button onclick="showTab('addBook')">Add Book</button>
+        <button onclick="showTab('collections')">Collections</button>
+        <button onclick="showTab('stats')">Stats Dashboard</button>
+    </div>
+
+    <!-- LIBRARY TAB -->
+    <div id="library" class="tab-content active">
+        <h2>All Books</h2>
+        <div id="bookList"></div>
+    </div>
+
+    <!-- ADD BOOK TAB -->
+    <div id="addBook" class="tab-content">
+        <h2>Add a New Book</h2>
+        <input type="text" id="title" placeholder="Book Title (Required)"><br>
+        <input type="text" id="author" placeholder="Author (Required)"><br>
+        <input type="text" id="genre" placeholder="Genre 1 (Required)"><br>
+        <input type="text" id="genre2" placeholder="Genre 2 (Optional)"><br>
+        <label>Rating (0.5 - 5.0):</label>
+        <input type="number" id="rating" step="0.5" min="0.5" max="5.0" value="5.0"><br>
+        <button onclick="addBook()">Save Book</button>
+    </div>
+
+    <!-- COLLECTIONS TAB -->
+    <div id="collections" class="tab-content">
+        <h2>Collections</h2>
+        <div>
+            <input type="text" id="newColName" placeholder="New Collection Name">
+            <button onclick="createCollection()">Create Collection</button>
+        </div>
+        <hr>
+        <h3>Your Lists</h3>
+        <div id="colList"></div>
+        <div id="colBooksDisplay" style="margin-top:20px; padding:10px; border:2px dashed #999; display:none;">
+            <h3 id="colDisplayTitle"></h3>
+            <div id="colDisplayBooks"></div>
+        </div>
+    </div>
+
+    <!-- STATS TAB -->
+    <div id="stats" class="tab-content">
+        <h2>Reading Statistics</h2>
+        <h3 id="totalBooks">Total Books: 0</h3>
+        <h3 id="avgRating">Average Rating: 0.0</h3>
+        <h3>Books by Genre</h3>
+        <ul id="genreStatsList"></ul>
+    </div>
+
+    <script>
+        let collectionsData = [];
+
+        function showTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(tab => tab.classList.remove('active'));
+            document.getElementById(tabId).classList.add('active');
+            if (tabId === 'library') loadLibrary();
+            if (tabId === 'collections') loadCollectionsView();
+            if (tabId === 'stats') loadStats();
+        }
+
+        // INIT
+        async function loadLibrary() {
+            await fetchCollections(); // Needed for the dropdowns
+            const res = await fetch('/api/books');
+            const books = await res.json();
+            
+            let colOptions = `<option value="">-- Add to Collection --</option>` + 
+                             collectionsData.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+
+            document.getElementById('bookList').innerHTML = books.map(b => `
+                <div class="book-item">
+                    <strong>${b.title}</strong> by ${b.author} <br>
+                    <small>Genres: ${b.genre} ${b.genre2 ? ' / ' + b.genre2 : ''}</small> <br><br>
+                    
+                    Rating: <input type="number" step="0.5" min="0.5" max="5.0" value="${b.rating}" onchange="updateRating(${b.id}, this.value)"> Stars
+                    
+                    <select onchange="if(this.value) { addToCollection(${b.id}, this.value); this.value=''; }">
+                        ${colOptions}
+                    </select>
+                    
+                    <button class="delete-btn" onclick="deleteBook(${b.id})">Delete Book</button>
+                </div>
+            `).join('');
+        }
+
+        // BOOK CRUD
+        async function addBook() {
+            const title = document.getElementById('title').value;
+            const author = document.getElementById('author').value;
+            const genre = document.getElementById('genre').value;
+            const genre2 = document.getElementById('genre2').value;
+            const rating = document.getElementById('rating').value;
+
+            if(!title || !author || !genre) return alert("Title, Author, and Genre are required!");
+
+            await fetch('/api/books', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title, author, genre, genre2, rating: parseFloat(rating) })
+            });
+            
+            document.getElementById('title').value = '';
+            document.getElementById('author').value = '';
+            document.getElementById('genre').value = '';
+            document.getElementById('genre2').value = '';
+            showTab('library');
+        }
+
+        async function updateRating(id, newRating) {
+            await fetch(`/api/books/${id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ rating: parseFloat(newRating) })
+            });
+        }
+
+        async function deleteBook(id) {
+            if(confirm("Are you sure you want to delete this book?")) {
+                await fetch(`/api/books/${id}`, { method: 'DELETE' });
+                loadLibrary(); // refresh
+            }
+        }
+
+        // COLLECTIONS
+        async function fetchCollections() {
+            const res = await fetch('/api/collections');
+            collectionsData = await res.json();
+        }
+
+        async function loadCollectionsView() {
+            await fetchCollections();
+            document.getElementById('colList').innerHTML = collectionsData.map(c => 
+                `<button onclick="viewCollection(${c.id}, '${c.name}')">${c.name}</button>`
+            ).join('');
+        }
+
+        async function createCollection() {
+            const name = document.getElementById('newColName').value;
+            if(!name) return;
+            await fetch('/api/collections', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name })
+            });
+            document.getElementById('newColName').value = '';
+            loadCollectionsView();
+        }
+
+        async function addToCollection(bookId, colId) {
+            const res = await fetch(`/api/collections/${colId}/books`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ book_id: bookId })
+            });
+            
+            if (res.ok) {
+                const data = await res.json();
+                alert(data.message);
+            } else {
+                const data = await res.json();
+                alert('Database Error: ' + (data.error || 'Failed to add book'));
+            }
+        }
+
+        async function viewCollection(colId, colName) {
+            const res = await fetch(`/api/collections/${colId}/books`);
+            const books = await res.json();
+            
+            const display = document.getElementById('colBooksDisplay');
+            display.style.display = 'block';
+            document.getElementById('colDisplayTitle').innerText = `Books in: ${colName}`;
+            
+            if(books.length === 0) {
+                document.getElementById('colDisplayBooks').innerHTML = "<p>No books in this collection yet.</p>";
+            } else {
+                document.getElementById('colDisplayBooks').innerHTML = books.map(b => 
+                    `<li>${b.title} by ${b.author}</li>`
+                ).join('');
+            }
+        }
+
+        // STATS
+        async function loadStats() {
+            const res = await fetch('/api/stats');
+            const stats = await res.json();
+            document.getElementById('totalBooks').innerText = `Total Books: ${stats.total_books}`;
+            document.getElementById('avgRating').innerText = `Average Rating: ${stats.avg_rating.toFixed(2)}`;
+            
+            const genreHtml = Object.entries(stats.genres)
+                .sort((a,b) => b[1].count - a[1].count) // Sort by highest count
+                .map(([genre, data]) => `<li>${genre}: <strong>${data.count}</strong> books (Avg Rating: <strong>${data.avg.toFixed(2)}</strong>)</li>`)
+                .join('');
+            document.getElementById('genreStatsList').innerHTML = genreHtml;
+        }
+
+        // Initial Load
+        loadLibrary();
+    </script>
+</body>
+</html>
